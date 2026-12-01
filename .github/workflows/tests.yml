@@ -93,9 +93,9 @@ jobs:
       - name: Run Django tests
         env:
           # Avoid cloning test dbs on mariadb and mysql (django-docker-box#80).
-          EXTRA_OPTIONS: ${{ ( matrix.db-type == 'mariadb' || matrix.db-type == 'mysql' ) && ' --parallel=1' || '' }}
+          EXTRA_OPTIONS: ${{ ( matrix.db-type == 'mariadb' || matrix.db-type == 'mysql' || matrix.db-type == 'oracle' ) && ' --parallel=1' || '' }}
         run: |
-          docker compose run --rm ${{ matrix.db-type }} -v2 --noinput $EXTRA_OPTIONS
+          docker compose run --rm ${{ matrix.db-type }} -v2 --noinput $EXTRA_OPTIONS inspectdb extra_regress
 
   windows:
     # TODO: Re-enable.

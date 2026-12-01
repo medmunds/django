@@ -299,6 +299,13 @@ class DatabaseWrapper(BaseDatabaseWrapper):
 
     @async_unsafe
     def get_new_connection(self, conn_params):
+        print(
+            "OracleDatabaseWrapper.get_new_connection(\n"
+            f"  user={self.settings_dict['USER']!r},\n"
+            f"  identified_by={self.settings_dict['PASSWORD']!r},\n"
+            f"  dsn={dsn(self.settings_dict)!r},\n"
+            ")"
+        )
         if self.pool:
             return self.pool.acquire()
         return Database.connect(
