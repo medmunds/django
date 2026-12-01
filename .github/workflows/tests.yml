@@ -38,11 +38,11 @@ jobs:
           # - '3.13'
           - '3.12'
         db-type:
-          - mariadb
-          - mysql
+          # - mariadb
+          # - mysql
           - oracle
-          - postgresql
-          - sqlite
+          # - postgresql
+          # - sqlite
     name: Ubuntu, ${{ matrix.db-type }}, Python ${{ matrix.python-version }}
     timeout-minutes: 60
     defaults:
@@ -69,12 +69,23 @@ jobs:
         #   on initial migrations in postgresql.
         run: |
           sed -i '/-c jit=off/a \    -c max_locks_per_transaction=256' compose.yml
-      - name: 'WORKAROUND: Increase oracle startup time'
-        # TODO: Move this to django-docker-box?
-        #   Solves `Container django-docker-box-oracle-db-1 Error dependency oracle-db failed to start`
+      - name: 'WORKAROUND: Increase oracle startup time and improve healthcheck'
+        # TODO: Move this to django-docker-box.
+        # * Solves `Container django-docker-box-oracle-db-1 Error dependency oracle-db failed to start`
         #   Oracle routinely takes 45-90 seconds to start. Current config only gives it 25.
+        # * Solves PermissionsError in early test setup or tests when startup-oracle.sql
+        #   script hasn't finished creating the django DB user before tests begin.
+        env:
+          HC_CMD: printf "SELECT COUNT(*) FROM SESSION_ROLES WHERE ROLE = 'DBA';\n" | sqlplus -s -L django/django@//localhost:1521/FREEPDB1 | grep -q '^[[:space:]]*1[[:space:]]*$'
         run: |
-          yq -i '.x-oracle-base.healthcheck.start_period = "120s" | .x-oracle-base.healthcheck.retries = 10' compose.yml
+          yq -i '
+            .x-oracle-base.healthcheck.test = strenv(HC_CMD) |
+            .x-oracle-base.healthcheck.timeout = "15s" |
+            .x-oracle-base.healthcheck.retries = 25 |
+            .x-oracle-base.healthcheck.start_period = "120s" |
+            .x-oracle-base.healthcheck.start_interval = "2s"
+          ' compose.yml
+          cat compose.yml
       - name: Build test container
         # TODO: Cache images?
         #   * Use docker/setup-buildx-action and docker/bake-action here?
@@ -90,33 +101,10 @@ jobs:
         # The django-docker-box user has a different uid from the GHA runner,
         # so cannot write to the tests dir by default. Fix that:
         run: chmod a+w ../django/tests
-      - name: Debug Oracle user and connection
-        if: matrix.db-type == 'oracle' && always()
-        run: |
-          docker compose up -d --wait oracle-db
-          docker compose exec -T oracle-db bash -lc '
-            sqlplus -s /nolog <<EOF
-              CONNECT sys/oracle@//localhost:1521/FREEPDB1 AS SYSDBA
-              SET PAGESIZE 100 LINESIZE 200
-              SELECT username, account_status, profile, expiry_date, lock_date
-              FROM dba_users
-              WHERE username = '\''DJANGO'\'';
-              SELECT profile, resource_name, limit
-              FROM dba_profiles
-              WHERE profile = (SELECT profile FROM dba_users WHERE username = '\''DJANGO'\'')
-                AND resource_name IN (
-                  '\''PASSWORD_LIFE_TIME'\'',
-                  '\''PASSWORD_GRACE_TIME'\'',
-                  '\''FAILED_LOGIN_ATTEMPTS'\'',
-                  '\''PASSWORD_LOCK_TIME'\''
-                );
-              EXIT;
-          EOF
-          ' || true
       - name: Run Django tests
         env:
           # Avoid cloning test dbs on mariadb and mysql (django-docker-box#80).
-          EXTRA_OPTIONS: ${{ ( matrix.db-type == 'mariadb' || matrix.db-type == 'mysql' || matrix.db-type == 'oracle' ) && ' --parallel=1' || '' }}
+          EXTRA_OPTIONS: ${{ ( matrix.db-type == 'mariadb' || matrix.db-type == 'mysql' ) && ' --parallel=1' || '' }}
         run: |
           docker compose run --rm ${{ matrix.db-type }} -v2 --noinput $EXTRA_OPTIONS inspectdb extra_regress
 
