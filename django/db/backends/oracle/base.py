@@ -304,6 +304,7 @@ class DatabaseWrapper(BaseDatabaseWrapper):
             f"  user={self.settings_dict['USER']!r},\n"
             f"  identified_by={self.settings_dict['PASSWORD']!r},\n"
             f"  dsn={dsn(self.settings_dict)!r},\n"
+            f"  conn_params={conn_params!r},\n"
             ")"
         )
         if self.pool:

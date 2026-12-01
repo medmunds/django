@@ -90,6 +90,29 @@ jobs:
         # The django-docker-box user has a different uid from the GHA runner,
         # so cannot write to the tests dir by default. Fix that:
         run: chmod a+w ../django/tests
+      - name: Debug Oracle user and connection
+        if: matrix.db-type == 'oracle' && always()
+        run: |
+          docker compose up -d --wait oracle-db
+          docker compose exec -T oracle-db bash -lc '
+            sqlplus -s /nolog <<EOF
+              CONNECT sys/oracle@//localhost:1521/FREEPDB1 AS SYSDBA
+              SET PAGESIZE 100 LINESIZE 200
+              SELECT username, account_status, profile, expiry_date, lock_date
+              FROM dba_users
+              WHERE username = '\''DJANGO'\'';
+              SELECT profile, resource_name, limit
+              FROM dba_profiles
+              WHERE profile = (SELECT profile FROM dba_users WHERE username = '\''DJANGO'\'')
+                AND resource_name IN (
+                  '\''PASSWORD_LIFE_TIME'\'',
+                  '\''PASSWORD_GRACE_TIME'\'',
+                  '\''FAILED_LOGIN_ATTEMPTS'\'',
+                  '\''PASSWORD_LOCK_TIME'\''
+                );
+              EXIT;
+          EOF
+          ' || true
       - name: Run Django tests
         env:
           # Avoid cloning test dbs on mariadb and mysql (django-docker-box#80).
