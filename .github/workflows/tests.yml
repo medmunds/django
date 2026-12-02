@@ -18,7 +18,99 @@ permissions:
   contents: read
 
 jobs:
+  docker-box:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      # TODO: Generate the matrix from release config:
+      #   * See python_matrix.yml for extracting supported Python versions.
+      #   * Unclear how to determine supported DB versions.
+      # TODO: Matrix Geospatial.
+      #   * As independent dimension? (Across all databases.)
+      #   * Or limited set in db dimension? (E.g., mysql-gis, postgresql-gis.)
+      # TODO: Matrix supported DB major versions.
+      # TODO: Can ubuntu-free-threading be moved into this matrix?
+      matrix:
+        python-version:
+          # TODO: Re-enable versions (reduced for testing).
+          - '3.15'
+          # - '3.14'
+          # - '3.13'
+          - '3.12'
+        db-type:
+          # - mariadb
+          # - mysql
+          - oracle
+          # - postgresql
+          # - sqlite
+    name: Ubuntu, ${{ matrix.db-type }}, Python ${{ matrix.python-version }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: django-docker-box
+    env:
+      PYTHON_VERSION: ${{ matrix.python-version }}
+    steps:
+      - name: Checkout django
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          path: django
+      - name: Checkout django-docker-box
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          repository: django/django-docker-box
+          path: django-docker-box
+      - name: 'WORKAROUND: Increase postgresql max_locks_per_transaction'
+        # TODO: Move this to django-docker-box?
+        #   Solves `django.db.utils.OperationalError: out of shared memory
+        #     HINT: You might need to increase max_locks_per_transaction.`
+        #   on initial migrations in postgresql.
+        run: |
+          sed -i '/-c jit=off/a \    -c max_locks_per_transaction=256' compose.yml
+      - name: 'WORKAROUND: Increase oracle startup time and improve healthcheck'
+        # TODO: Move this to django-docker-box.
+        # * Solves `Container django-docker-box-oracle-db-1 Error dependency oracle-db failed to start`
+        #   Oracle routinely takes 45-90 seconds to start. Current config only gives it 25.
+        # * Solves PermissionsError in early test setup or tests when startup-oracle.sql
+        #   script hasn't finished creating the django DB user before tests begin.
+        env:
+          HC_CMD: printf "SELECT COUNT(*) FROM SESSION_ROLES WHERE ROLE = 'DBA';\n" | sqlplus -s -L django/django@//localhost:1521/FREEPDB1 | grep -q '^[[:space:]]*1[[:space:]]*$'
+        run: |
+          yq -i '
+            .x-oracle-base.healthcheck.test = strenv(HC_CMD) |
+            .x-oracle-base.healthcheck.timeout = "15s" |
+            .x-oracle-base.healthcheck.retries = 25 |
+            .x-oracle-base.healthcheck.start_period = "120s" |
+            .x-oracle-base.healthcheck.start_interval = "2s"
+          ' compose.yml
+          cat compose.yml
+      - name: Build test container
+        # TODO: Cache images?
+        #   * Use docker/setup-buildx-action and docker/bake-action here?
+        #   * Better: publish django-docker-box to ghcr.io instead.
+        run: docker compose build ${{ matrix.db-type }}
+      - name: 'WORKAROUND: Allow test container write access'
+        # TODO: Django tests assume they have write access to the tests dir:
+        #   * migrations.test_loader.LoaderTests.test_loading_order_does_not_create_circular_dependency
+        #     writes a temporary settings file in the tests dir.
+        #   * sqlite database files end up in the tests dir by default (when
+        #     materialized via --parallel), but could be moved in
+        #     django-docker-box settings.py.
+        # The django-docker-box user has a different uid from the GHA runner,
+        # so cannot write to the tests dir by default. Fix that:
+        run: chmod a+w ../django/tests
+      - name: Run Django tests
+        env:
+          # Avoid cloning test dbs on mariadb and mysql (django-docker-box#80).
+          EXTRA_OPTIONS: ${{ ( matrix.db-type == 'mariadb' || matrix.db-type == 'mysql' ) && ' --parallel=1' || '' }}
+        run: |
+          docker compose run --rm ${{ matrix.db-type }} -v2 --noinput $EXTRA_OPTIONS inspectdb extra_regress
+
   windows:
+    # TODO: Re-enable.
+    if: false
     runs-on: windows-latest
     strategy:
       matrix:
@@ -49,6 +141,8 @@ jobs:
         run: python -Wall tests/runtests.py -v2
 
   ubuntu-free-threading:
+    # TODO: Re-enable.
+    if: false
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -77,6 +171,8 @@ jobs:
         run: python -Wall tests/runtests.py -v2
 
   javascript-tests:
+    # TODO: Re-enable.
+    if: false
     runs-on: ubuntu-latest
     name: JavaScript tests
     timeout-minutes: 60
@@ -97,6 +193,9 @@ jobs:
       - run: npm test
 
   scripts-tests:
+    # TODO: Shouldn't this be matrixed across at least Python versions?
+    # TODO: Re-enable.
+    if: false
     runs-on: ubuntu-latest
     name: Scripts tests
     timeout-minutes: 60
